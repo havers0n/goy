@@ -15,7 +15,7 @@ import re
 import secrets
 
 from telethon import TelegramClient
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
 from telegram.error import BadRequest
 from telegram.ext import (
     Application,
@@ -457,6 +457,11 @@ async def _progress(message, done: int, total: int, stats: RunStats) -> None:
 @owner_only
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qstats = query_stats()
+    keyboard = None
+    if app_settings.web_app_url:
+        keyboard = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("Открыть Channel Finder", web_app=WebAppInfo(url=app_settings.web_app_url))]]
+        )
     await update.message.reply_text(
         "Telegram Channel Finder 2.0\n\n"
         "Команды:\n"
@@ -482,7 +487,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/export — CSV с релевантными каналами\n"
         "/export all — CSV включая архив нерелевантных\n\n"
         f"В словаре {qstats['total']} запросов в {qstats['groups']} группах.\n"
-        "Бот ищет только публичные каналы через доступные Telegram-источники."
+        "Бот ищет только публичные каналы через доступные Telegram-источники.",
+        reply_markup=keyboard,
     )
 
 
@@ -978,6 +984,21 @@ async def main():
     app.add_handler(CommandHandler("reclassify", reclassify_cmd))
     app.add_handler(CommandHandler("export", export_cmd))
 
+    import uvicorn
+    from channel_finder.web import create_web_app
+
+    web_app = create_web_app(
+        store=store,
+        client=user_client,
+        settings=app_settings,
+        classifier=classifier,
+        llm=llm,
+    )
+    web_server = uvicorn.Server(
+        uvicorn.Config(web_app, host=app_settings.web_host, port=app_settings.web_port, log_level="warning")
+    )
+    web_task = asyncio.create_task(web_server.serve(), name="mini-app-api")
+
     try:
         await app.initialize()
         await app.start()
@@ -986,6 +1007,8 @@ async def main():
         while True:
             await asyncio.sleep(3600)
     finally:
+        web_server.should_exit = True
+        await web_task
         if app.updater and app.updater.running:
             await app.updater.stop()
         await app.stop()

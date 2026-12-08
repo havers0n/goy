@@ -248,6 +248,7 @@ class DiscoveryEngine:
                 stats=stats.to_dict(),
                 last_query_index=last_index,
                 status="paused" if paused else "running",
+                current_query=plan[index] if index < len(plan) else None,
             )
             if progress and (index + 1) % max(1, self.settings.progress_every) == 0:
                 try:
@@ -268,13 +269,13 @@ class DiscoveryEngine:
             await self.store.finish_run(self._run_id, stats=stats.to_dict(), status="completed")
         return stats
 
-    async def seed(self, username: str) -> tuple[RunStats, str, list[str]]:
+    async def seed(self, username: str, *, run_id: int | None = None) -> tuple[RunStats, str, list[str]]:
         """Discover a channel by example and run additional related searches."""
         seed = username.strip().lstrip("@").split("/")[0]
         plan = [f"seed:{seed}"]
         stats = RunStats(queries_total=1)
         self._reset_session(stats)
-        self._run_id = await self.store.start_run(plan, kind="seed")
+        self._run_id = run_id or await self.store.start_run(plan, kind="seed")
 
         try:
             # A seed is explicitly supplied by the owner. Use it as a graph
@@ -299,6 +300,14 @@ class DiscoveryEngine:
             queries = self._seed_queries(item)
         if queries:
             stats.queries_total += len(queries)
+        await self.store.update_run(
+            self._run_id,
+            stats=stats.to_dict(),
+            last_query_index=1,
+            status="running",
+            current_query=f"Канал-образец: @{seed}",
+        )
+        if queries:
             for index, query in enumerate(queries):
                 if await self.store.count_active() >= self.settings.max_channels:
                     break
@@ -317,6 +326,13 @@ class DiscoveryEngine:
                 except Exception as exc:
                     stats.errors += 1
                     log.exception("Seed query failed: %r: %s", query, exc)
+                await self.store.update_run(
+                    self._run_id,
+                    stats=stats.to_dict(),
+                    last_query_index=index + 2,
+                    status="running",
+                    current_query=query,
+                )
                 await asyncio.sleep(max(0.0, self.settings.request_delay))
 
         # A seed run is not resumable via /resume (its plan is a channel, not a
@@ -572,6 +588,8 @@ class DiscoveryEngine:
             return None
         if not item:
             return None
+
+        item["run_id"] = self._run_id
 
         # OTHER-language channels are outside the RU/EN target even if they
         # happen to mention YouTube or AI.

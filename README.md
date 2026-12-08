@@ -230,3 +230,18 @@ channel_finder/
   maintenance.py          — перепроверка старых записей
 tests/                    — офлайн-тесты
 ```
+# Telegram Mini App
+
+The React interface lives in `web/` and is served by the Python process. It reads and updates the same SQLite database and Telethon session as the bot; Mini App API requests require fresh Telegram `initData` for the configured `OWNER_ID`.
+
+1. Install Node.js, then build the frontend once:
+   ```powershell
+   cd web
+   npm install
+   npm run build
+   cd ..
+   ```
+2. Install Python requirements and run the bot as usual. The API listens on `127.0.0.1:8765` by default.
+3. To open it from Telegram, expose the app through an HTTPS reverse proxy/tunnel, set `WEB_APP_URL` in `.env` to that HTTPS URL, and register the same Mini App URL with BotFather. Restart the bot; `/start` then shows an Open Mini App button.
+
+For frontend development, run the Python bot/API and `npm run dev` from `web/`; Vite proxies `/api` requests to `127.0.0.1:8765`. Keep the API behind HTTPS and do not expose it without Telegram `initData` validation.
