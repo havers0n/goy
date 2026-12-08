@@ -1,0 +1,23 @@
+# Secrets and local state — never commit these
+.env
+.env.*
+!.env.example
+.env.txt
+*.session
+*.session-journal
+channels.sqlite3
+channels.sqlite3-*
+*.sqlite3
+*.sqlite3-*
+
+# Logs and local artifacts
+*.log
+bot.log
+*.csv
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
