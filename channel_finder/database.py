@@ -17,7 +17,7 @@ from typing import Any, Iterable
 
 import aiosqlite
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 CHANNEL_COLUMNS: dict[str, str] = {
     "relevance_score": "INTEGER NOT NULL DEFAULT 0",
@@ -238,10 +238,31 @@ class Store:
                 await db.execute("SELECT * FROM channels WHERE channel_id=?", (channel_id,))
             ).fetchone()
 
+    async def append_source(self, channel_id: int, source: str | None) -> None:
+        """Keep distinct discovery sources for an already-seen channel."""
+        source = (source or "").strip()
+        if not source:
+            return
+        async with self._lock:
+            async with self._db() as db:
+                await db.execute(
+                    """UPDATE channels
+                       SET source = CASE
+                         WHEN source IS NULL OR source = '' THEN ?
+                         WHEN instr('|' || replace(source, ' | ', '|') || '|', '|' || ? || '|') > 0 THEN source
+                         ELSE substr(source || ' | ' || ?, 1, 1000)
+                       END
+                       WHERE channel_id = ?""",
+                    (source, source, source, int(channel_id)),
+                )
+                await db.commit()
+
     async def upsert(self, item: dict) -> UpsertResult:
         """Insert or update a channel, returning what actually happened."""
         category = item.get("category") or "Периодический"
-        is_rejected = category == "Нерелевантный"
+        # This project now keeps only specialized channels in the active list.
+        # Periodic candidates are retained in the archive for later review.
+        is_rejected = category in {"Нерелевантный", "Периодический"}
         status = "rejected" if is_rejected else "active"
         now = now_iso()
         values = {
@@ -276,7 +297,7 @@ class Store:
                     )
                 ).fetchone()
 
-                if existing is None and is_rejected:
+                if existing is None and category == "Нерелевантный":
                     return UpsertResult("rejected", existing=False, channel_id=values["channel_id"])
 
                 await db.execute(
@@ -305,7 +326,13 @@ class Store:
                            WHEN channels.content IS NULL THEN excluded.content
                            WHEN length(excluded.content) >= length(channels.content) THEN excluded.content
                            ELSE channels.content END,
-                         source=COALESCE(channels.source, excluded.source),
+                         source=CASE
+                           WHEN excluded.source IS NULL OR excluded.source = '' THEN channels.source
+                           WHEN channels.source IS NULL OR channels.source = '' THEN excluded.source
+                           WHEN instr('|' || replace(channels.source, ' | ', '|') || '|', '|' || excluded.source || '|') > 0
+                             THEN channels.source
+                           ELSE substr(channels.source || ' | ' || excluded.source, 1, 1000)
+                         END,
                          last_checked=excluded.last_checked,
                          last_post_at=COALESCE(excluded.last_post_at, channels.last_post_at),
                          posts_count=MAX(channels.posts_count, excluded.posts_count),
@@ -341,7 +368,11 @@ class Store:
         status: str | None = None,
     ) -> None:
         if status is None:
-            status = "rejected" if category == "Нерелевантный" else "active"
+            status = (
+                "rejected"
+                if category in {"Нерелевантный", "Периодический"}
+                else "active"
+            )
         async with self._lock:
             async with self._db() as db:
                 await db.execute(

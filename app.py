@@ -101,7 +101,9 @@ def build_plan(args: list[str]) -> list[str]:
     if not args or args[0].casefold() in {"all", "default"}:
         return build_default_plan(
             language=language,
-            include_catalogs=True,
+            # Generic channel directories create many link-only candidates.
+            # Nearby discovery is performed from accepted channels and /seed.
+            include_catalogs=False,
             limit=app_settings.query_limit,
         )
     if len(args) == 1:
@@ -940,7 +942,7 @@ async def main():
     await store.mark_interrupted_runs()
 
     if store.needs_legacy_reclassify and app_settings.reclassify_on_start:
-        print("Обновляю старую базу: перепроверяю язык и категории сохранённых каналов…")
+        print("Обновляю классификацию: перепроверяю сохранённые каналы по новым тематическим правилам…")
         report = await reclassify_existing(store)
         print(report.text())
 
